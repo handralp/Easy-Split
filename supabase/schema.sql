@@ -20,6 +20,9 @@ create table if not exists public.profiles (
   reset_locked_until timestamptz,
   created_at         timestamptz not null default now()
 );
+-- Old personal recovery codes no longer work (removed in 1.7).
+update public.profiles set recovery_hash = null where recovery_hash is not null;
+
 -- Display name: what other people see. The username stays private (used only to sign in).
 alter table public.profiles add column if not exists display_name text;
 alter table public.profiles drop constraint if exists profiles_display_name_check;
@@ -275,17 +278,8 @@ returns boolean language sql stable security definer set search_path = public as
      and lower(trim(p_username)) <> coalesce((select owner_username from app_settings where id = 1), '');
 $$;
 
--- Makes a new personal recovery code (shown once to the user) and stores only its hash.
-create or replace function public.new_recovery_code()
-returns text language plpgsql volatile security definer set search_path = public, extensions as $$
-declare code text;
-begin
-  if auth.uid() is null then raise exception 'Not signed in'; end if;
-  code := public.random_code(12);
-  update profiles set recovery_hash = extensions.crypt(code, extensions.gen_salt('bf', 10))
-   where id = auth.uid();
-  return substr(code, 1, 4) || '-' || substr(code, 5, 4) || '-' || substr(code, 9, 4);
-end $$;
+-- (Personal recovery codes were removed in 1.7: resets come only from the superadmin or a group admin.)
+drop function if exists public.new_recovery_code();
 
 -- A group admin issues a one-time reset code (valid 24 hours) for a member who lost access.
 create or replace function public.admin_issue_reset_code(p_group uuid, p_user uuid)
@@ -305,7 +299,7 @@ begin
   return substr(code, 1, 4) || '-' || substr(code, 5, 4);
 end $$;
 
--- Reset a password with either the personal recovery code or an admin-issued code.
+-- Reset a password with a code from the superadmin or a group admin.
 -- Works without signing in. 5 wrong tries lock the username for 30 minutes.
 create or replace function public.reset_password(p_username text, p_code text, p_new_password text)
 returns jsonb language plpgsql volatile security definer set search_path = public, extensions as $$
@@ -327,14 +321,10 @@ begin
     return jsonb_build_object('ok', false, 'error', 'Too many wrong tries. Try again in 30 minutes.');
   end if;
 
-  if prof.recovery_hash is not null and prof.recovery_hash = extensions.crypt(code, prof.recovery_hash) then
+  select * into pr from password_resets where user_id = prof.id and expires_at > now();
+  if found and pr.code_hash = extensions.crypt(code, pr.code_hash) then
     ok := true;
-  else
-    select * into pr from password_resets where user_id = prof.id and expires_at > now();
-    if found and pr.code_hash = extensions.crypt(code, pr.code_hash) then
-      ok := true;
-      delete from password_resets where user_id = prof.id;
-    end if;
+    delete from password_resets where user_id = prof.id;
   end if;
 
   if not ok then
@@ -698,7 +688,6 @@ grant execute on function public.owner_list_users()                   to authent
 grant execute on function public.is_member(uuid)                      to authenticated;
 grant execute on function public.is_admin(uuid)                       to authenticated;
 grant execute on function public.member_net(uuid, uuid)               to authenticated;
-grant execute on function public.new_recovery_code()                  to authenticated;
 grant execute on function public.admin_issue_reset_code(uuid, uuid)   to authenticated;
 grant execute on function public.set_theme(text)                      to authenticated;
 grant execute on function public.set_display_name(text)               to authenticated;

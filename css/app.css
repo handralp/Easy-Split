@@ -41,6 +41,12 @@
   --pos: #4ade80; --neg: #fb7185; --warn: #fbbf24; --shadow: 0 1px 3px rgba(0,0,0,.4);
   color-scheme: dark;
 }
+[data-theme="paper"] {
+  --bg: #f3eee3; --surface: #fbf8f1; --surface-2: #ece5d6; --border: #ddd3c0;
+  --text: #3b362d; --muted: #7a7062; --primary: #8a5a2b; --on-primary: #fffaf0;
+  --pos: #3f7a4a; --neg: #a8412f; --warn: #946200; --shadow: 0 1px 2px rgba(60,45,20,.08), 0 3px 10px rgba(60,45,20,.05);
+  color-scheme: light;
+}
 
 /* ---------- Base ---------- */
 * { box-sizing: border-box; }
@@ -194,3 +200,11 @@ label { display: block; font-size: .85rem; font-weight: 600; color: var(--muted)
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip { border: 1px solid var(--border); background: var(--surface); padding: 6px 10px; border-radius: 99px; cursor: pointer; font-size: .85rem; }
 .chip.on { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+
+/* Icon tool buttons (share, copy) */
+.tool-btn { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  min-width: 58px; min-height: 52px; padding: 6px 8px; border: 0; border-radius: 12px; cursor: pointer;
+  background: var(--surface-2); color: var(--primary); font: inherit; font-size: .72rem; font-weight: 600; }
+.tool-btn span { color: var(--text); }
+.tool-btn:active { transform: scale(.97); }
+.icon-btn svg, .btn svg { vertical-align: middle; }

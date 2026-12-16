@@ -19,6 +19,7 @@ const THEMES = {
   forest: ['Forest', '#10170f', '#7ccf6a', '#e6f0e2'],
   rose: ['Rose', '#fdf2f5', '#d6336c', '#33141f'],
   grape: ['Grape', '#17111f', '#c084fc', '#f0e9fa'],
+  paper: ['Paper', '#f3eee3', '#8a5a2b', '#3b362d'],
 };
 // Optional extra charges on an expense. Both start unticked.
 function blankExtras() {
@@ -54,9 +55,18 @@ const state = {
 };
 
 async function loadStatus() {
-  try { const st = await rpc('app_status'); if (st) state.status = st; } catch { /* keep last known */ }
+  try { const st = await rpc('app_status'); if (st) { state.status = st; cacheSet('status', st); } } catch { /* keep last known */ }
   return state.status;
 }
+
+/* Local cache: the app shows the last known data at once and syncs in the background. */
+const CACHE_PREFIX = 'es-c:';
+const ckey = (k) => `${CACHE_PREFIX}${state.session?.user?.id || 'anon'}:${k}`;
+function cacheGet(k) { try { return JSON.parse(localStorage.getItem(ckey(k))); } catch { return null; } }
+function cacheSet(k, v) { try { localStorage.setItem(ckey(k), JSON.stringify(v)); } catch { /* storage full: fine */ } }
+function cacheDel(k) { try { localStorage.removeItem(ckey(k)); } catch { /* ignore */ } }
+function cacheClear() { Object.keys(localStorage).filter((k) => k.startsWith(CACHE_PREFIX)).forEach((k) => localStorage.removeItem(k)); }
+const busyScreen = () => !!document.querySelector('.modal-backdrop') || isTyping();
 
 /* =====================================================================
    Small helpers
@@ -72,6 +82,12 @@ function avatar(name, size = 38) {
   return `<span class="avatar" style="width:${size}px;height:${size}px;background:hsl(${hue(n)} 55% 48%)">${esc(n[0].toUpperCase())}</span>`;
 }
 const myName = () => state.me?.display_name || state.me?.username || 'me';
+const ICON = {
+  share: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>',
+  export: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+};
 const nameOf = (id) => (state.g?.names?.[id]) || 'former member';
 const youOr = (id) => (id === state.me?.id ? 'You' : nameOf(id));
 
@@ -118,11 +134,15 @@ async function busy(btn, fn) {
 }
 
 /* ---------- Modals ---------- */
+function closeAllModals() {
+  document.querySelectorAll('.modal-backdrop').forEach((w) => (w._close ? w._close() : w.remove()));
+}
 function openModal(html, { dismissable = true, onClose } = {}) {
   const wrap = document.createElement('div');
   wrap.className = 'modal-backdrop';
   wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
-  const close = () => { wrap.remove(); onClose?.(); };
+  const close = () => { if (!wrap.isConnected) return; wrap.remove(); onClose?.(); };
+  wrap._close = close;
   if (dismissable) wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
   wrap.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) close(); });
   $modalRoot.appendChild(wrap);
@@ -204,7 +224,27 @@ function parseRoute() {
   }
   return { name: 'home' };
 }
-const go = (hash) => { if (location.hash === hash) render(); else location.hash = hash; };
+// App-like history: the home screen is the bottom entry, and everything else is one entry above it.
+// So the phone's back button goes home from anywhere, and back on the home screen closes the app.
+const isHome = (hash) => { const h = (hash || '').replace(/^#\/?/, ''); return h === '' ; };
+function go(hash) {
+  if (location.hash === hash || (isHome(hash) && isHome(location.hash))) { render(); return; }
+  if (isHome(hash)) {
+    if (history.state?.esDepth === 1) history.back();          // pops to home, which fires hashchange
+    else { history.replaceState({ esDepth: 0 }, '', hash); render(); }
+  } else if (isHome(location.hash)) {
+    history.pushState({ esDepth: 1 }, '', hash); render();
+  } else {
+    history.replaceState({ esDepth: 1 }, '', hash); render();
+  }
+}
+function initHistory() {
+  const here = location.hash;
+  if (isHome(here)) { history.replaceState({ esDepth: 0 }, '', here || '#/'); return; }
+  if (history.state?.esDepth === 1) return;                   // reload in place
+  history.replaceState({ esDepth: 0 }, '', '#/');
+  history.pushState({ esDepth: 1 }, '', here);
+}
 
 let renderSeq = 0;
 async function render() {
@@ -215,7 +255,15 @@ async function render() {
     if (route.name === 'join') sessionStorage.setItem('es-pending-join', route.code);
     return renderAuth();
   }
-  if (!state.me) { await loadMe(); await loadStatus(); }
+  if (!state.me) {
+    const cm = cacheGet('me'), cs = cacheGet('status');
+    if (cm && cs) {
+      state.me = cm; state.status = cs;
+      Promise.all([loadMe(), loadStatus()]).then(() => {
+        if (JSON.stringify([cm, cs]) !== JSON.stringify([state.me, state.status]) && !busyScreen() && parseRoute().name !== 'expense-form') render();
+      }).catch(() => {});
+    } else { await loadMe(); await loadStatus(); }
+  }
   if (seq !== renderSeq) return;
   if (state.status.paused && !state.status.is_owner) return renderPaused();
 
@@ -227,14 +275,25 @@ async function render() {
       case 'join': return await handleJoin(route.code);
       case 'settings': return renderSettings();
       case 'group': case 'expense': case 'expense-form': {
-        const cached = state.g?.id === route.gid;
+        const cached = state.g?.id === route.gid || !!cacheGet('g:' + route.gid);
         await ensureGroup(route.gid);
         if (seq !== renderSeq) return;
         drawGroupRoute(route);
         if (cached && route.name !== 'expense-form') refreshInBackground(route, seq);
         return;
       }
-      default: await loadGroups(); if (seq === renderSeq) renderHome(); return;
+      default: {
+        if (!state.groups) state.groups = cacheGet('groups');
+        if (state.groups) {
+          renderHome();
+          const before = JSON.stringify(state.groups);
+          loadGroups().then(() => {
+            if (seq === renderSeq && parseRoute().name === 'home' && JSON.stringify(state.groups) !== before && !busyScreen()) renderHome();
+          }).catch(() => {});
+          return;
+        }
+        await loadGroups(); if (seq === renderSeq) renderHome(); return;
+      }
     }
   } catch (e) {
     console.error(e);
@@ -317,9 +376,9 @@ function renderAuth() {
         <div class="error-text" id="auth-err"></div>
         <button class="btn block" type="submit">Create account</button>`
       : `
-        <p class="muted small" style="margin-top:0">Enter the recovery code you saved when you signed up, or a reset code from the superadmin or a group admin.</p>
+        <p class="muted small" style="margin-top:0">Forgot your password? Ask the superadmin or your group admin for a reset code, then enter it here with a new password.</p>
         <div class="field"><label for="u">Username</label><input class="input" id="u" autocapitalize="none" autocomplete="username" required></div>
-        <div class="field"><label for="c">Recovery or reset code</label><input class="input" id="c" autocapitalize="characters" autocomplete="one-time-code" required></div>
+        <div class="field"><label for="c">Reset code</label><input class="input" id="c" autocapitalize="characters" autocomplete="one-time-code" required></div>
         <div class="field"><label for="p">New password</label><input class="input" id="p" type="password" autocomplete="new-password" minlength="6" required></div>
         <div class="error-text" id="auth-err"></div>
         <button class="btn block" type="submit">Set new password</button>`}
@@ -373,12 +432,6 @@ function renderAuth() {
           state.session = data.session;
           await loadMe();
           await loadStatus();
-          const code = await rpc('new_recovery_code');
-          await showCode({
-            title: 'Save your recovery code',
-            intro: 'This is the only way to reset your password yourself, since there is no email. Screenshot it or save it in your notes.',
-            code, requireAck: true,
-          });
           signingUp = false;
           afterSignIn();
         } else {
@@ -397,7 +450,7 @@ function renderAuth() {
 let signingUp = false;
 function afterSignIn() {
   const pending = sessionStorage.getItem('es-pending-join');
-  if (pending && parseRoute().name !== 'join') location.hash = `#/join/${pending}`;
+  if (pending && parseRoute().name !== 'join') go(`#/join/${pending}`);
   else render();
 }
 
@@ -406,6 +459,7 @@ async function loadMe() {
   const { data, error } = await sb.from('profiles').select('id, username, display_name, theme').eq('id', uid).maybeSingle();
   if (error) throw error;
   state.me = data || { id: uid, username: state.session.user.user_metadata?.username || 'me', theme: 'classic' };
+  cacheSet('me', state.me);
   if (data?.theme && data.theme !== localStorage.getItem('es-theme')) applyTheme(data.theme);
 }
 
@@ -419,6 +473,7 @@ async function loadGroups() {
   groups.sort((a, b) => a.name.localeCompare(b.name));
   await Promise.all(groups.map(async (g) => { try { g.net = await rpc('member_net', { gid: g.id, uid: state.me.id }); } catch { /* ignore */ } }));
   state.groups = groups;
+  cacheSet('groups', groups);
 }
 
 function netLine(net) {
@@ -471,6 +526,10 @@ async function handleJoin(code) {
    ===================================================================== */
 async function ensureGroup(gid, force = false) {
   if (!force && state.g?.id === gid) return state.g;
+  if (!force) {
+    const raw = cacheGet('g:' + gid);
+    if (raw) { try { return useGroup(buildGroup(raw, 0)); } catch { cacheDel('g:' + gid); } }
+  }
   const [grp, mem, exp, shr, stl, com] = await Promise.all([
     sb.from('groups').select('id, name, invite_code, created_by, created_at').eq('id', gid).maybeSingle(),
     sb.from('group_members').select('user_id, role, joined_at, profiles(username, display_name)').eq('group_id', gid),
@@ -480,9 +539,44 @@ async function ensureGroup(gid, force = false) {
     sb.from('comments').select('*').eq('group_id', gid).order('created_at', { ascending: true }),
   ]);
   for (const r of [grp, mem, exp, shr, stl, com]) if (r.error) throw r.error;
-  if (!grp.data) { state.g = null; throw new Error('Group not found, or you are no longer in it'); }
+  if (!grp.data) { forgetGroup(gid); throw new Error('Group not found, or you are no longer in it'); }
 
-  const members = mem.data.map((m) => ({ user_id: m.user_id, role: m.role, joined_at: m.joined_at, username: m.profiles?.username || '?',
+  // Names of people who have left but still appear in old expenses
+  const memberIds = new Set(mem.data.map((m) => m.user_id));
+  const ids = new Set();
+  exp.data.forEach((e) => { ids.add(e.paid_by); ids.add(e.created_by); });
+  shr.data.forEach((s) => ids.add(s.user_id));
+  stl.data.forEach((s) => { ids.add(s.from_user); ids.add(s.to_user); });
+  com.data.forEach((c) => ids.add(c.user_id));
+  const missing = [...ids].filter((id) => !memberIds.has(id));
+  let extra = [];
+  if (missing.length) {
+    const { data } = await sb.from('profiles').select('id, username, display_name').in('id', missing);
+    extra = data || [];
+  }
+  const raw = { grp: grp.data, mem: mem.data, exp: exp.data, shr: shr.data, stl: stl.data, com: com.data, extra };
+  let g;
+  try { g = buildGroup(raw, Date.now()); } catch (e) { cacheDel('g:' + gid); throw e; }
+  cacheSet('g:' + gid, raw);
+  return useGroup(g);
+}
+
+function forgetGroup(gid) {
+  if (state.g?.id === gid) state.g = null;
+  cacheDel('g:' + gid);
+  if (state.groups) { state.groups = state.groups.filter((x) => x.id !== gid); cacheSet('groups', state.groups); }
+}
+
+function useGroup(g) {
+  state.g = g;
+  subscribeGroup(g.id);
+  return g;
+}
+
+function buildGroup(raw, loadedAt) {
+  const { grp, mem, exp, shr, stl, com, extra = [] } = raw;
+  const gid = grp.id;
+  const members = mem.map((m) => ({ user_id: m.user_id, role: m.role, joined_at: m.joined_at, username: m.profiles?.username || '?',
     name: m.profiles?.display_name || m.profiles?.username || '?' }));
   // Two people with the same display name: add their username so they can be told apart
   const count = {};
@@ -490,34 +584,21 @@ async function ensureGroup(gid, force = false) {
   members.forEach((m) => { if (count[m.name.toLowerCase()] > 1) m.name += ` (@${m.username})`; });
   members.sort((a, b) => a.name.localeCompare(b.name));
   const names = Object.fromEntries(members.map((m) => [m.user_id, m.name]));
-
-  // Names of people who have left but still appear in old expenses
-  const ids = new Set();
-  exp.data.forEach((e) => { ids.add(e.paid_by); ids.add(e.created_by); });
-  shr.data.forEach((s) => ids.add(s.user_id));
-  stl.data.forEach((s) => { ids.add(s.from_user); ids.add(s.to_user); });
-  com.data.forEach((c) => ids.add(c.user_id));
-  const missing = [...ids].filter((id) => !names[id]);
-  if (missing.length) {
-    const { data } = await sb.from('profiles').select('id, username, display_name').in('id', missing);
-    (data || []).forEach((p) => { names[p.id] = p.display_name || p.username; });
-  }
+  extra.forEach((p) => { if (!names[p.id]) names[p.id] = p.display_name || p.username; });
 
   const sharesByExpense = {};
-  shr.data.forEach((s) => { (sharesByExpense[s.expense_id] ||= []).push(s); });
+  shr.forEach((s) => { (sharesByExpense[s.expense_id] ||= []).push(s); });
   const commentsByExpense = {};
-  com.data.forEach((c) => { (commentsByExpense[c.expense_id] ||= []).push(c); });
+  com.forEach((c) => { (commentsByExpense[c.expense_id] ||= []).push(c); });
 
-  const nets = computeNets({ memberIds: members.map((m) => m.user_id), expenses: exp.data, shares: shr.data, settlements: stl.data });
+  const nets = computeNets({ memberIds: members.map((m) => m.user_id), expenses: exp, shares: shr, settlements: stl });
   const g = {
-    id: gid, group: grp.data, members, names, expenses: exp.data, shares: shr.data, settlements: stl.data,
-    comments: com.data, sharesByExpense, commentsByExpense, nets,
+    id: gid, group: grp, members, names, expenses: exp, shares: shr, settlements: stl,
+    comments: com, sharesByExpense, commentsByExpense, nets,
     myRole: members.find((m) => m.user_id === state.me.id)?.role || null,
-    loadedAt: Date.now(),
+    loadedAt,
   };
   if (!g.myRole) throw new Error('You are no longer in this group');
-  state.g = g;
-  subscribeGroup(gid);
   return g;
 }
 
@@ -555,7 +636,7 @@ function renderGroup(tab) {
   const g = state.g;
   const tabs = [['expenses', 'Expenses'], ['balances', 'Balances'], ['activity', 'Activity'], ['members', 'Group']];
   const pendingForMe = g.settlements.filter((s) => s.status === 'pending' && s.to_user === state.me.id).length;
-  $app.innerHTML = `${topbar({ title: g.group.name, back: '#/', actions: `<button class="icon-btn" data-act="export" aria-label="Export to Excel" title="Export to Excel">⬇️</button>` })}
+  $app.innerHTML = `${topbar({ title: g.group.name, back: '#/', actions: `<button class="icon-btn" data-act="export" aria-label="Export expense sheet" title="Export expense sheet">${ICON.export}</button>` })}
   <nav class="tabs">${tabs.map(([k, l]) => `<a href="#/g/${g.id}/${k}" class="${k === tab ? 'on' : ''}">${l}${k === 'balances' && pendingForMe ? ` <span class="badge primary">${pendingForMe}</span>` : ''}</a>`).join('')}</nav>
   <div class="page">${{ expenses: expensesTab, balances: balancesTab, activity: activityTab, members: membersTab }[tab]()}</div>
   ${tab === 'expenses' || tab === 'balances' ? `<a class="btn fab" href="#/g/${g.id}/new">＋ Add expense</a>` : ''}`;
@@ -716,17 +797,14 @@ function membersTab() {
   return `
   <div class="card">
     <div class="row"><div class="grow"><h2 style="margin:0">${esc(g.group.name)}</h2><div class="small muted">Created ${fmtDate(g.group.created_at.slice(0, 10))}</div></div>
-    ${admin ? `<button class="btn small ghost" data-act="rename-group">Rename</button>` : ''}</div>
-  </div>
-  <div class="card">
-    <h3>Invite friends</h3>
-    <div class="muted small">Share the link, or give them the code to enter under “Join with code”.</div>
-    <div class="code-box" style="margin:10px 0">${esc(g.group.invite_code)}</div>
-    <div class="btn-row">
-      <button class="btn" data-act="share-invite">Share invite link</button>
-      <button class="btn ghost" data-act="copy-invite">Copy link</button>
+      ${admin ? `<button class="icon-btn" data-act="rename-group" aria-label="Rename group" title="Rename">${ICON.edit}</button>` : ''}</div>
+    <div class="small muted" style="margin-top:14px">Invite code · share the link, or friends enter the code under “Join with code”</div>
+    <div class="row" style="margin-top:6px;gap:8px">
+      <div class="code-box grow" style="margin:0">${esc(g.group.invite_code)}</div>
+      <button class="tool-btn" data-act="share-invite" aria-label="Share invite link">${ICON.share}<span>Share</span></button>
+      <button class="tool-btn" data-act="copy-invite" aria-label="Copy invite link">${ICON.copy}<span>Copy</span></button>
     </div>
-    ${admin ? `<button class="btn ghost small" style="margin-top:8px" data-act="regen-invite">Make a new code (old one stops working)</button>` : ''}
+    <button class="btn ghost block" style="margin-top:12px" data-act="export">${ICON.export} Export expense sheet</button>
   </div>
   <div class="section-title">Members (${g.members.length})</div>
   <div class="list">${g.members.map((m) => {
@@ -737,14 +815,13 @@ function membersTab() {
       ${admin && m.user_id !== me ? `<button class="btn small ghost" data-act="member-menu" data-id="${m.user_id}">⋯</button>` : ''}
     </div>`;
   }).join('')}</div>
-  <div class="section-title">Data</div>
-  <button class="btn ghost block" data-act="export">⬇️ Export expense sheet (Excel)</button>
-  <div class="section-title">Leave or delete</div>
-  <div class="card stack">
-    <button class="btn outline block" data-act="leave-group">Leave group</button>
-    <div class="small muted">You can leave once your balance is zero and no payment of yours is waiting for confirmation.</div>
-    ${admin ? `<hr><button class="btn danger block" data-act="delete-group">Delete group</button>
-    <div class="small muted">The full expense sheet is downloaded first. Deleting removes the group for everyone.</div>` : ''}
+  <div class="section-title">Leave${admin ? ' or delete' : ''}</div>
+  <div class="card">
+    <div class="btn-row">
+      <button class="btn outline" data-act="leave-group">Leave group</button>
+      ${admin ? `<button class="btn danger" data-act="delete-group">Delete group</button>` : ''}
+    </div>
+    <div class="small muted" style="margin-top:8px">You can leave once your balance is zero and no payment of yours is waiting.${admin ? ' Deleting removes the group for everyone, after you download the expense sheet.' : ''}</div>
   </div>`;
 }
 
@@ -1019,11 +1096,7 @@ function renderSettings() {
       <div class="error-text" id="pw-err"></div>
       <button class="btn block" type="submit">Change password</button>
     </form>
-    <div class="card">
-      <h3>Recovery code</h3>
-      <div class="small muted">Lets you reset your password if you forget it. Making a new one stops the old one from working.</div>
-      <button class="btn ghost block" style="margin-top:10px" data-act="new-recovery">Make a new recovery code</button>
-    </div>
+    <div class="small muted" style="margin:6px 4px 0">Forgot it one day? The superadmin or your group admin can give you a reset code.</div>
 
     ${state.status.is_owner ? `
     <div class="section-title">Superadmin controls</div>
@@ -1121,6 +1194,34 @@ function exportWorkbook(g) {
     ...simplifyDebts(nets).map((p) => [nameOf(p.from), nameOf(p.to), m(p.amount)]),
   ];
 
+  // Split sheet (first page): one row per expense, one column per person, totals and balance at the bottom
+  const C = { head: '#DAE3F3', none: '#FFF2CC', tot: '#FCE4D6', owe: '#FFC7CE', oweTxt: '#9C0006', get: '#C6EFCE', getTxt: '#006100', paidTxt: '#00873C' };
+  const hd = (v) => ({ v, bold: true, fill: C.head });
+  const sorted = [...g.expenses].sort((a, b) => a.expense_date.localeCompare(b.expense_date) || String(a.created_at).localeCompare(String(b.created_at)));
+  const anySettled = g.settlements.some((s) => s.status === 'confirmed');
+  const grand = g.expenses.reduce((a, e) => a + Number(e.total), 0);
+  const splitRows = [[hd('Expense'), ...people.map((id) => hd(nameOf(id))), { v: 'Total', bold: true, fill: C.tot }]];
+  sorted.forEach((e) => {
+    const sh = Object.fromEntries((g.sharesByExpense[e.id] || []).map((x) => [x.user_id, x.amount]));
+    splitRows.push([{ v: e.description, fill: C.head }, ...people.map((id) => (sh[id] != null ? m(sh[id]) : { v: '', fill: C.none })), { v: rupees(e.total), money: true, fill: C.tot }]);
+  });
+  const line = (cells) => cells.map((c) => ({ ...(typeof c === 'object' && c ? c : { v: c }), line: true }));
+  splitRows.push(line([{ v: 'Total', bold: true, fill: C.head }, ...people.map((id) => ({ v: rupees(owed[id] || 0), money: true, bold: true })), { v: rupees(grand), money: true, bold: true, fill: C.tot }]));
+  const paidCell = (p) => ({ v: rupees(p), money: true, bold: true, color: C.paidTxt });
+  if (anySettled) {
+    splitRows.push([{ v: 'Paid for expenses', bold: true, fill: C.head }, ...people.map((id) => paidCell(paid[id] || 0)), { v: rupees(grand), money: true, fill: C.tot }]);
+    splitRows.push([{ v: 'Settled (sent − received)', bold: true, fill: C.head }, ...people.map((id) => ({ v: rupees((sent[id] || 0) - (recv[id] || 0)), money: true, bold: true, color: C.paidTxt })), { v: '', fill: C.tot }]);
+  } else {
+    splitRows.push([{ v: 'Already paid', bold: true, fill: C.head }, ...people.map((id) => paidCell(paid[id] || 0)), { v: rupees(grand), money: true, fill: C.tot }]);
+  }
+  splitRows.push([{ v: 'To pay', bold: true, fill: C.head }, ...people.map((id) => {
+    const due = -(nets[id] || 0);
+    return due > 0 ? { v: rupees(due), money: true, bold: true, fill: C.owe, color: C.oweTxt }
+      : due < 0 ? { v: rupees(due), money: true, bold: true, fill: C.get, color: C.getTxt } : { v: 0, money: true, bold: true };
+  }), { v: '', fill: C.tot }]);
+  splitRows.push([], ['To pay: a positive amount (red) is what that person still owes. A negative amount (green) is what they get back.'],
+    ['Blank, shaded cells: that person was not part of the expense. See the Summary sheet for who pays whom.']);
+
   const expRows = [[H('Date'), H('Description'), H('Category'), H('Paid by'), H('Amount before charges'), H('Charges'), H('Total'), H('Split'), H('Added by'),
     ...people.map((id) => H(nameOf(id) + ' share'))]];
   [...g.expenses].sort((a, b) => a.expense_date.localeCompare(b.expense_date)).forEach((e) => {
@@ -1140,6 +1241,7 @@ function exportWorkbook(g) {
     ...g.comments.map((c) => [fmtDateTime(c.created_at), g.expenses.find((e) => e.id === c.expense_id)?.description || '', nameOf(c.user_id), c.body])];
 
   return buildXlsx([
+    { name: 'Split', rows: splitRows, widths: [28, ...people.map((id) => Math.max(11, Math.min(22, nameOf(id).length + 3))), 13], freeze: { rows: 1, cols: 1 } },
     { name: 'Summary', rows: summary, widths: [26, 20, 20, 18, 18, 26, 10] },
     { name: 'Expenses', rows: expRows, widths: [12, 30, 12, 16, 14, 30, 14, 14, 16, ...people.map(() => 14)] },
     { name: 'Payments', rows: setRows, widths: [20, 16, 16, 14, 12, 24, 16, 22] },
@@ -1151,10 +1253,32 @@ function exportFileName(g) {
   return `Easy-Split-${g.group.name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'group'}-${todayStr()}.xlsx`;
 }
 
-async function exportGroup() {
+function cleanFileName(name, g) {
+  let n = String(name || '').replace(/\.xlsx$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '').trim().slice(0, 80);
+  if (!n) n = exportFileName(g).replace(/\.xlsx$/, '');
+  return n + '.xlsx';
+}
+async function exportGroup(fileName) {
   const g = await ensureGroup(state.g.id, true);
-  download(exportWorkbook(g), exportFileName(g));
+  download(exportWorkbook(g), cleanFileName(fileName, g));
   toast('Expense sheet downloaded');
+}
+const fileNameField = (g, id = 'ex-name') => `<label for="${id}">File name</label>
+  <div class="row" style="gap:6px"><input class="input grow" id="${id}" maxlength="80" value="${esc(exportFileName(g).replace(/\.xlsx$/, ''))}" autocomplete="off"><span class="muted">.xlsx</span></div>`;
+function exportDialog() {
+  const g = state.g;
+  const m = openModal(`<h2>Export expense sheet</h2>
+    <p class="muted small" style="margin-top:0">An Excel file: the split table first, then a summary, every expense, payments and comments.</p>
+    <form id="ex" class="stack">
+      ${fileNameField(g)}
+      <div class="btn-row"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" type="submit">${ICON.export} Export</button></div>
+    </form>`);
+  m.el.querySelector('#ex').onsubmit = async (ev) => {
+    ev.preventDefault();
+    await busy(ev.submitter || m.el.querySelector('#ex [type=submit]'), async () => {
+      try { await exportGroup(m.el.querySelector('#ex-name').value); m.close(); } catch (e) { toast(cleanError(e)); }
+    });
+  };
 }
 
 /* =====================================================================
@@ -1286,7 +1410,7 @@ const actions = {
     };
   },
 
-  async 'export'() { try { await exportGroup(); } catch (e) { toast(cleanError(e)); } },
+  'export': () => exportDialog(),
 
   // ----- expense form -----
   'f-gst-rate': (el) => {
@@ -1386,11 +1510,7 @@ const actions = {
     else { await navigator.clipboard?.writeText(text); toast('Invite copied'); }
   },
   async 'copy-invite'() { await navigator.clipboard?.writeText(inviteLink(state.g.group.invite_code)); toast('Link copied'); },
-  async 'regen-invite'() {
-    if (!(await confirmDialog({ title: 'Make a new invite code?', body: 'The old link and code stop working. People already in the group are not affected.', ok: 'Make new code' }))) return;
-    try { await rpc('regenerate_invite', { p_group: state.g.id }); await ensureGroup(state.g.id, true); render(); }
-    catch (e) { toast(cleanError(e)); }
-  },
+
   async 'rename-group'() {
     const g = state.g;
     const m = openModal(`<h2>Rename group</h2><form id="rn"><input class="input" id="rn-name" maxlength="60" value="${esc(g.group.name)}">
@@ -1406,7 +1526,7 @@ const actions = {
     const m = openModal(`<h2>${esc(mem.name)}</h2>
       <div class="stack">
         <button class="btn ghost block" data-reset>Give a password reset code</button>
-        <div class="small muted">For when ${esc(mem.name)} forgot their password and lost their recovery code. The code works once, for 24 hours.</div>
+        <div class="small muted">For when ${esc(mem.name)} forgot their password. The code works once, for 24 hours.</div>
         ${mem.role !== 'admin' ? `<button class="btn ghost block" data-admin>Make admin</button>` : ''}
         <button class="btn ghost block" data-close>Close</button>
       </div>`);
@@ -1429,7 +1549,7 @@ const actions = {
         .then((ok) => ok && go(`#/g/${g.id}/balances`));
     }
     if (!(await confirmDialog({ title: `Leave ${g.group.name}?`, body: 'You can rejoin later with an invite code.', ok: 'Leave', danger: true }))) return;
-    try { await rpc('leave_group', { p_group: g.id }); state.g = null; unsubscribeGroup(); toast('You left the group'); go('#/'); }
+    try { await rpc('leave_group', { p_group: g.id }); forgetGroup(g.id); unsubscribeGroup(); toast('You left the group'); go('#/'); }
     catch (e) { confirmDialog({ title: 'Could not leave', body: esc(cleanError(e)), ok: 'OK' }); }
   },
   async 'delete-group'() {
@@ -1438,7 +1558,8 @@ const actions = {
     const m = openModal(`<h2>Delete ${esc(g.group.name)}?</h2>
       <p class="muted">This removes every expense, payment and comment for everyone. You must download the expense sheet first.</p>
       <div class="stack">
-        <button class="btn block" data-exp>1. Download expense sheet (Excel)</button>
+        <div>${fileNameField(g, 'dg-file')}</div>
+        <button class="btn block" data-exp>1. Download expense sheet</button>
         <div class="small muted" data-exp-status></div>
         <label for="dg-name">2. Type the group name to confirm</label>
         <input class="input" id="dg-name" autocomplete="off" placeholder="${esc(g.group.name)}">
@@ -1452,7 +1573,7 @@ const actions = {
     m.el.querySelector('[data-exp]').onclick = async (ev) => {
       await busy(ev.currentTarget, async () => {
         try {
-          await exportGroup();
+          await exportGroup(m.el.querySelector('#dg-file').value);
           exported = true;
           m.el.querySelector('[data-exp-status]').innerHTML = '<span class="pos">✓ Downloaded. Check your Downloads folder before deleting.</span>';
           refresh();
@@ -1462,7 +1583,7 @@ const actions = {
     del.onclick = async () => {
       if (!exported) return;
       await busy(del, async () => {
-        try { await rpc('delete_group', { p_group: g.id }); m.close(); state.g = null; unsubscribeGroup(); toast('Group deleted'); go('#/'); }
+        try { await rpc('delete_group', { p_group: g.id }); m.close(); forgetGroup(g.id); unsubscribeGroup(); toast('Group deleted'); go('#/'); }
         catch (e) { toast(cleanError(e)); }
       });
     };
@@ -1474,13 +1595,7 @@ const actions = {
     document.querySelectorAll('.theme-swatch').forEach((b) => b.classList.toggle('on', b === el));
     try { await rpc('set_theme', { p_theme: el.dataset.v }); state.me.theme = el.dataset.v; } catch { /* offline: still applied locally */ }
   },
-  async 'new-recovery'() {
-    if (!(await confirmDialog({ title: 'Make a new recovery code?', body: 'Your old recovery code will stop working.', ok: 'Make new code' }))) return;
-    try {
-      const code = await rpc('new_recovery_code');
-      showCode({ title: 'Your new recovery code', intro: 'Save it somewhere safe. It is the only way to reset your password yourself.', code, requireAck: true });
-    } catch (e) { toast(cleanError(e)); }
-  },
+
   'check-update': () => checkForUpdate(true),
   async 'recheck-status'() { await loadStatus(); if (state.status.paused && !state.status.is_owner) toast('Still paused'); else render(); },
   async 'owner-users'() {
@@ -1496,6 +1611,7 @@ const actions = {
   'install': () => showInstallPopup(true),
   async 'sign-out'() {
     unsubscribeGroup();
+    cacheClear();
     await sb.auth.signOut();
   },
 };
@@ -1516,6 +1632,8 @@ document.addEventListener('change', async (ev) => {
 });
 
 document.addEventListener('click', (ev) => {
+  const link = ev.target.closest('a[href^="#/"]');
+  if (link && !ev.defaultPrevented && !link.closest('[data-act]')) { ev.preventDefault(); go(link.getAttribute('href')); return; }
   const el = ev.target.closest('[data-act]');
   if (!el || !actions[el.dataset.act]) return;
   ev.preventDefault();
@@ -1553,7 +1671,8 @@ async function start() {
     }
   });
 
-  window.addEventListener('hashchange', render);
+  initHistory();
+  window.addEventListener('hashchange', () => { closeAllModals(); render(); });
   await render();
 
   setTimeout(() => showInstallPopup(), 2500);

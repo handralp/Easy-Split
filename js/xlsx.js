@@ -85,16 +85,53 @@ function colName(i) {
   return s;
 }
 
-// Cell values: string, number, null, or {v, money:true} / {v, bold:true}
-// Styles: 0 normal, 1 bold, 2 money (0.00), 3 bold money
-function cellXml(v, r, c) {
+// Cell values: string, number, null, or an object:
+//   { v, bold, money (0.00 format), color: '#RRGGBB' (text), fill: '#RRGGBB' (background), line: true (top border) }
+// Styles are collected per workbook, so any mix works.
+function makeStyles() {
+  const fonts = ['<font><sz val="11"/><name val="Calibri"/></font>'];
+  const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'];
+  const borders = ['<border><left/><right/><top/><bottom/><diagonal/></border>'];
+  const xfs = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'];
+  const xfIndex = new Map([['', 0]]);
+  const idx = (list, xml) => { let i = list.indexOf(xml); if (i < 0) { list.push(xml); i = list.length - 1; } return i; };
+  const argb = (hex) => 'FF' + String(hex).replace('#', '').toUpperCase();
+  return {
+    id(o) {
+      const key = [o.bold ? 1 : 0, o.money ? 1 : 0, o.color || '', o.fill || '', o.line ? 1 : 0].join('|');
+      if (key === '0|0|||0') return 0;
+      if (xfIndex.has(key)) return xfIndex.get(key);
+      const font = idx(fonts, `<font>${o.bold ? '<b/>' : ''}<sz val="11"/>${o.color ? `<color rgb="${argb(o.color)}"/>` : ''}<name val="Calibri"/></font>`);
+      const fill = o.fill ? idx(fills, `<fill><patternFill patternType="solid"><fgColor rgb="${argb(o.fill)}"/><bgColor indexed="64"/></patternFill></fill>`) : 0;
+      const border = o.line ? idx(borders, '<border><left/><right/><top style="thin"><color rgb="FF808080"/></top><bottom/><diagonal/></border>') : 0;
+      const num = o.money ? 164 : 0;
+      xfs.push(`<xf numFmtId="${num}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0"${num ? ' applyNumberFormat="1"' : ''}${font ? ' applyFont="1"' : ''}${fill ? ' applyFill="1"' : ''}${border ? ' applyBorder="1"' : ''}/>`);
+      xfIndex.set(key, xfs.length - 1);
+      return xfs.length - 1;
+    },
+    xml() {
+      return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts>
+<fonts count="${fonts.length}">${fonts.join('')}</fonts>
+<fills count="${fills.length}">${fills.join('')}</fills>
+<borders count="${borders.length}">${borders.join('')}</borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
+    },
+  };
+}
+
+function cellXml(v, r, c, styles) {
   const ref = colName(c) + (r + 1);
   if (v == null || v === '') return '';
   let style = 0, val = v;
   if (typeof v === 'object') {
     val = v.v;
-    style = (v.bold ? 1 : 0) + (v.money ? 2 : 0);
-    if (val == null || val === '') return '';
+    style = styles.id(v);
+    if (val == null || val === '') return style ? `<c r="${ref}" s="${style}"/>` : '';
   }
   if (typeof val === 'number' && Number.isFinite(val)) {
     return `<c r="${ref}"${style ? ` s="${style}"` : ''}><v>${val}</v></c>`;
@@ -102,35 +139,28 @@ function cellXml(v, r, c) {
   return `<c r="${ref}" t="inlineStr"${style ? ` s="${style}"` : ''}><is><t xml:space="preserve">${esc(val)}</t></is></c>`;
 }
 
-function sheetXml(rows, widths = []) {
+// freeze: { rows, cols } keeps the top rows / left columns in view while scrolling
+function sheetXml(rows, widths = [], styles, freeze) {
+  let view = '';
+  if (freeze && (freeze.rows || freeze.cols)) {
+    const fr = freeze.rows || 0, fc = freeze.cols || 0;
+    const pane = fr && fc ? 'bottomRight' : fr ? 'bottomLeft' : 'topRight';
+    view = `<sheetViews><sheetView workbookViewId="0"><pane${fc ? ` xSplit="${fc}"` : ''}${fr ? ` ySplit="${fr}"` : ''} topLeftCell="${colName(fc)}${fr + 1}" activePane="${pane}" state="frozen"/></sheetView></sheetViews>`;
+  }
   const cols = widths.length
     ? `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
     : '';
   const body = rows
-    .map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cellXml(v, r, c)).join('')}</row>`)
+    .map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cellXml(v, r, c, styles)).join('')}</row>`)
     .join('');
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${cols}<sheetData>${body}</sheetData></worksheet>`;
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${view}${cols}<sheetData>${body}</sheetData></worksheet>`;
 }
-
-const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts>
-<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>
-<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
-<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
-<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="4">
-<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
-<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
-<xf numFmtId="164" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/>
-</cellXfs>
-<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
-</styleSheet>`;
 
 /** sheets: [{ name, rows: [[cell, ...], ...], widths?: [number] }] -> Blob */
 export function buildXlsx(sheets) {
+  const styles = makeStyles();
+  const sheetFiles = sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: sheetXml(s.rows, s.widths, styles, s.freeze) }));
   const used = new Set();
   const names = sheets.map((s, i) => {
     let n = String(s.name || `Sheet${i + 1}`).replace(/[\[\]:*?/\\]/g, ' ').slice(0, 31) || `Sheet${i + 1}`;
@@ -173,8 +203,8 @@ ${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.open
 <Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`,
     },
-    { name: 'xl/styles.xml', data: STYLES },
-    ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: sheetXml(s.rows, s.widths) })),
+    ...sheetFiles,
+    { name: 'xl/styles.xml', data: styles.xml() },
   ];
   return zip(files);
 }

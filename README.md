@@ -9,7 +9,7 @@ A small app for splitting group expenses with friends. It installs on Android an
   - **close sign-ups** once your trip group has joined, so nobody else can make an account,
   - **pause the app**: everyone except you sees a "paused" screen until you switch it back on (no data is deleted),
   - see the list of all accounts.
-- Password reset without email, three ways: the personal **recovery code** shown at sign-up, a one-time code from the **superadmin**, or one from a **group admin**. Codes from the superadmin or an admin last 24 hours and work once.
+- Password reset without email: a one-time code from the **superadmin** or a **group admin**. Codes last 24 hours and work once.
 - Groups that people join with an invite link or code.
 - Splits: **Equal**, **Unequal** (exact amounts), **By parts** and **By percent**. Every amount is rounded to 2 decimals, and the shares always add up exactly.
 - Two optional tick-boxes, both off by default: **GST / other** (18% unless you change it, with a one-tap 5%; type any other rate) and **Discount** (a % taken off the bill). The discount comes off first, then GST is added on the discounted amount. Everyone pays in proportion to their part.
@@ -18,7 +18,7 @@ A small app for splitting group expenses with friends. It installs on Android an
 - A payment only counts once the **receiver confirms** it (when the receiver records it themselves, it counts straight away). **Partial payments** are fine: change the amount when you record it, and the rest stays owed.
 - Nobody can **leave a group until they're settled** (zero balance and no payment waiting for confirmation).
 - **Excel export** of the whole group (summary, expenses with each person's share, payments, comments). Deleting a group **forces the export first**.
-- 7 colour themes.
+- 8 colour themes, including Paper (warm and easy on the eyes).
 - An **install pop-up** that appears every time the app is opened in a browser until it's installed.
 - **Auto-update**: the app compares its version tag with `version.json` on the server and updates itself when they differ.
 
@@ -35,7 +35,7 @@ A small app for splitting group expenses with friends. It installs on Android an
 4. Click **Connect** at the top of the project (or **Project Settings** → **API Keys**) and copy:
    - the **Project URL** (`https://xxxx.supabase.co`)
    - the **anon public** key (starts with `eyJ…`) or the newer **publishable** key (`sb_publishable_…`). Either one works.
-5. Open [`js/config.js`](js/config.js) and paste both values in.
+5. In the `js` folder, rename `config.example.js` to **`config.js`**, open it and paste both values in. (Update zips never include `config.js`, so your keys are never overwritten.)
 6. **Create the superadmin account.** Go to **Authentication** → **Users** → **Add user** → **Create new user**:
    - Email: `superadmin@easysplit.local`
    - Password: anything strong (only you know it)
@@ -89,7 +89,7 @@ If it does get paused, open the Supabase dashboard and click **Restore project**
 
 Every time you change any file:
 ```bash
-node scripts/bump-version.mjs        # 1.0.0 -> 1.0.1 (updates version.json and js/version.js)
+node scripts/bump-version.mjs        # 1.7 -> 1.8, and 1.9 -> 2.0 (updates version.json and js/version.js)
 ```
 No Node.js? Edit the version number by hand in **both** `version.json` and `js/version.js` so they match.
 
@@ -98,9 +98,9 @@ Then deploy again. Each phone checks `version.json` when the app opens, when it 
 ### Updating with GitHub Desktop (GitHub Pages)
 
 1. Unzip the new version somewhere (not inside your repository folder).
-2. **Keep your `js/config.js`**: copy it somewhere safe first, or skip that one file in the next step.
-3. Copy everything from the new `easy-split` folder into your repository folder and choose **Replace** for files that already exist. Then put your own `js/config.js` back.
-4. In GitHub Desktop you'll see the changed files. Check that `js/config.js` is **not** in the list (if it is, your URL and key were overwritten: put yours back). Type a summary such as "Easy-Split 1.0.6", click **Commit to main**, then **Push origin**.
+2. If the version has an upgrade SQL file (see the table below), run it in Supabase first.
+3. Copy everything from the new `easy-split` folder into your repository folder and choose **Replace**. The zip has no `js/config.js`, so your URL and key stay as they are.
+4. In GitHub Desktop, type a summary such as "Easy-Split 1.7", click **Commit to main**, then **Push origin**.
 5. GitHub Pages publishes in a minute or two. Open the app: it updates itself.
 
 ### Database upgrades
@@ -110,18 +110,20 @@ Some versions also change the database. Those come with a `supabase/upgrade-<ver
 | Version | Run in SQL Editor |
 |---|---|
 | 1.0.5 | `supabase/upgrade-1.0.5.sql` (display names) |
+| 1.7 | `supabase/upgrade-1.7.sql` (removes personal recovery codes) |
 
 A new install needs only `schema.sql`, which already includes every upgrade.
 
 ## 5. Using it
 
-- **Create account** → choose a username (private, for signing in), the name others see, and a password → **save the recovery code** it shows you. Change your name any time in **Settings → Display name**.
+- **Create account** → choose a username (private, for signing in), the name others see, and a password. Change your name any time in **Settings → Display name**.
 - **New group** → **Group** tab → **Share invite link**. Friends open the link, sign up, and join.
 - **Add expense** → what it was for → amount before GST → tick GST and/or Discount if needed → who paid and when (the date is today unless you change it) → split → category.
 - **Balances** tab → follow the "fewest payments" plan → tap **I paid**. The receiver gets a **Confirm** button, and the payment counts once they tap it.
-- **Forgot password?** On the sign-in screen tap **Forgot?** and enter your recovery code. Lost that too? The superadmin signs in, opens **Settings → Superadmin controls → Reset someone's password**, and sends the code. A group admin can also do it from **Group** → **⋯** next to the person's name.
+- **Forgot password?** Ask for a reset code, then on the sign-in screen tap **Forgot?** and enter it with a new password. The superadmin signs in, opens **Settings → Superadmin controls → Reset someone's password**, and sends the code. A group admin can also do it from **Group** → **⋯** next to the person's name.
 - **For a trip**: open sign-ups → share the invite link → once everyone has joined, turn **Allow new sign-ups** off. Pause the app between trips if you like.
-- **Export**: tap ⬇️ at the top of a group, or use **Group** → **Export expense sheet**.
+- **Export**: tap the export icon at the top of a group, or **Group** → **Export expense sheet**. Pick a file name (or keep the suggested one), then **Export**. The first sheet, **Split**, shows every expense with each person's share and, at the bottom, what each person still has to pay.
+- **Back button**: from anywhere inside a group it goes to your groups list; from the groups list it closes the app.
 
 ## Files
 
@@ -130,7 +132,7 @@ A new install needs only `schema.sql`, which already includes every upgrade.
 | `index.html`, `css/app.css`, `js/app.js` | The app |
 | `js/money.js` | Split math (all in paise, so totals always add up exactly) |
 | `js/xlsx.js` | Builds Excel files in the browser, with no libraries |
-| `js/config.js` | Your Supabase URL and key |
+| `js/config.js` | Your Supabase URL and key (made from `config.example.js` on first install; never in update zips) |
 | `js/version.js`, `version.json` | The version tag used for auto-update |
 | `sw.js`, `manifest.webmanifest`, `icons/`, `favicon.ico` | What makes it installable. `icons/` holds the app icon in every size phones and browsers ask for (16 to 512 px, maskable for Android, 152/167/180 for iPhone and iPad). The originals are the `.svg` files. |
 | `js/vendor/supabase.js` | Supabase client library (v2.120.1, MIT) |
