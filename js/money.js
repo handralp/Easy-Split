@@ -1,4 +1,4 @@
-// Money math for SplitEase. Everything is in paise (integers) so totals always add up exactly.
+// Money math for Easy-Split. Everything is in paise (integers) so totals always add up exactly.
 
 export const SPLIT_TYPES = {
   equal: 'Equal',

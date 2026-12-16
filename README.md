@@ -1,4 +1,4 @@
-# SplitEase
+# Easy-Split
 
 A small app for splitting group expenses with friends. It installs on Android and iPhone home screens straight from the browser (it's a PWA, so no app store is needed), and all data lives in your own free Supabase project.
 
@@ -100,7 +100,7 @@ Then deploy again. Each phone checks `version.json` when the app opens, when it 
 1. Unzip the new version somewhere (not inside your repository folder).
 2. **Keep your `js/config.js`**: copy it somewhere safe first, or skip that one file in the next step.
 3. Copy everything from the new `easy-split` folder into your repository folder and choose **Replace** for files that already exist. Then put your own `js/config.js` back.
-4. In GitHub Desktop you'll see the changed files. Check that `js/config.js` is **not** in the list (if it is, your URL and key were overwritten: put yours back). Type a summary such as "SplitEase 1.0.5", click **Commit to main**, then **Push origin**.
+4. In GitHub Desktop you'll see the changed files. Check that `js/config.js` is **not** in the list (if it is, your URL and key were overwritten: put yours back). Type a summary such as "Easy-Split 1.0.6", click **Commit to main**, then **Push origin**.
 5. GitHub Pages publishes in a minute or two. Open the app: it updates itself.
 
 ### Database upgrades
@@ -136,6 +136,7 @@ A new install needs only `schema.sql`, which already includes every upgrade.
 | `js/vendor/supabase.js` | Supabase client library (v2.120.1, MIT) |
 | `supabase/schema.sql` | Database tables, security rules and server functions (for a new install) |
 | `supabase/upgrade-*.sql` | One-time database upgrades for an existing install |
+| `supabase/cleanup.sql` | Wipes all groups and accounts except the superadmin (start fresh). Cannot be undone |
 | `.github/workflows/keepalive.yml` | Keep-alive job |
 | `netlify.toml` | Stops Netlify from caching the version files |
 

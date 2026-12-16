@@ -1,4 +1,4 @@
--- SplitEase upgrade to 1.0.5: display names
+-- Easy-Split upgrade to 1.0.5: display names
 -- Run this ONCE in Supabase -> SQL Editor if your database was set up with an older schema.sql.
 -- It only adds things; no data is changed or deleted. Safe to run again.
 

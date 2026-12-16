@@ -1,5 +1,5 @@
 -- =====================================================================
--- SplitEase - database setup
+-- Easy-Split - database setup
 -- Paste this whole file into Supabase > SQL Editor > New query > Run.
 -- Safe to run on a fresh project. All money is stored in paise (1 rupee = 100).
 -- =====================================================================

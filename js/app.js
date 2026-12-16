@@ -277,13 +277,13 @@ function topbar({ title, back, actions = '' }) {
    ===================================================================== */
 function renderPaused() {
   unsubscribeGroup();
-  $app.innerHTML = `<div class="auth"><div class="brand"><img src="icons/icon.svg" alt=""><h1>SplitEase</h1></div>
-    <div class="card"><h2>The app is paused</h2><p class="muted">The superadmin has paused SplitEase for now. Your data is safe and will be here when it's switched back on.</p>
+  $app.innerHTML = `<div class="auth"><div class="brand"><img src="icons/icon.svg" alt=""><h1>Easy-Split</h1></div>
+    <div class="card"><h2>The app is paused</h2><p class="muted">The superadmin has paused Easy-Split for now. Your data is safe and will be here when it's switched back on.</p>
     <div class="btn-row"><button class="btn" data-act="recheck-status">Check again</button><button class="btn ghost" data-act="sign-out">Sign out</button></div></div></div>`;
 }
 
 function renderNotConfigured() {
-  $app.innerHTML = `<div class="auth"><div class="brand"><img src="icons/icon.svg" alt=""><h1>SplitEase</h1></div>
+  $app.innerHTML = `<div class="auth"><div class="brand"><img src="icons/icon.svg" alt=""><h1>Easy-Split</h1></div>
     <div class="card"><h2>Almost there</h2><p>Add your Supabase project URL and anon key to <b>js/config.js</b>, then reload. The README walks through it step by step.</p></div></div>`;
 }
 
@@ -291,7 +291,7 @@ let authTab = 'login';
 function renderAuth() {
   const pendingJoin = sessionStorage.getItem('es-pending-join');
   $app.innerHTML = `<div class="auth">
-    <div class="brand"><img src="icons/icon.svg" alt=""><h1>SplitEase</h1><div class="muted">Split expenses with friends</div></div>
+    <div class="brand"><img src="icons/icon.svg" alt=""><h1>Easy-Split</h1><div class="muted">Split expenses with friends</div></div>
     ${pendingJoin ? `<div class="banner" style="margin:0 0 12px">Sign in or create an account to join the group.</div>` : ''}
     <div class="seg" style="margin-bottom:14px">
       <button data-act="auth-tab" data-tab="login" class="${authTab === 'login' ? 'on' : ''}">Sign in</button>
@@ -431,7 +431,7 @@ function netLine(net) {
 function renderHome() {
   const groups = state.groups || [];
   const total = groups.reduce((a, g) => a + (Number(g.net) || 0), 0);
-  $app.innerHTML = `${topbar({ title: 'SplitEase', actions: `<a class="icon-btn" href="#/settings" aria-label="Settings">⚙️</a>` })}
+  $app.innerHTML = `${topbar({ title: 'Easy-Split', actions: `<a class="icon-btn" href="#/settings" aria-label="Settings">⚙️</a>` })}
   ${state.status.is_owner && state.status.paused ? `<div class="banner">The app is <b>paused</b> for everyone except you. <a href="#/settings">Superadmin controls</a></div>` : ''}
   <div class="page">
     ${state.me.display_name ? '' : `<a class="card row" href="#/settings" style="text-decoration:none;color:inherit"><div class="grow"><b>Add your name</b><div class="small muted">Others see your username until you set a display name.</div></div><span class="btn small">Set</span></a>`}
@@ -1052,7 +1052,7 @@ function renderSettings() {
     await busy(ev.submitter, async () => {
       try {
         const code = await rpc('owner_issue_reset_code', { p_username: u });
-        showCode({ title: `Temporary code for ${u}`, intro: `Send this to ${esc(u)}. They open SplitEase → <b>Forgot?</b>, enter their username, this code and a new password. It works once and expires in 24 hours.`, code });
+        showCode({ title: `Temporary code for ${u}`, intro: `Send this to ${esc(u)}. They open Easy-Split → <b>Forgot?</b>, enter their username, this code and a new password. It works once and expires in 24 hours.`, code });
         ev.target.reset();
       } catch (e) { toast(cleanError(e)); }
     });
@@ -1106,7 +1106,7 @@ function exportWorkbook(g) {
   });
   const nets = computeNets({ memberIds: people, expenses: g.expenses, shares: g.shares, settlements: g.settlements });
   const summary = [
-    [H('SplitEase expense sheet')],
+    [H('Easy-Split expense sheet')],
     ['Group', g.group.name],
     ['Exported on', new Date().toLocaleString('en-IN')],
     ['Exported by', myName()],
@@ -1148,7 +1148,7 @@ function exportWorkbook(g) {
 }
 
 function exportFileName(g) {
-  return `SplitEase-${g.group.name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'group'}-${todayStr()}.xlsx`;
+  return `Easy-Split-${g.group.name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'group'}-${todayStr()}.xlsx`;
 }
 
 async function exportGroup() {
@@ -1170,18 +1170,18 @@ function showInstallPopup(force = false) {
   const prompt = window.__installPrompt;
   let body;
   if (prompt) {
-    body = `<p class="muted">Add SplitEase to your home screen. It opens like a normal app, full screen, and updates itself.</p>
+    body = `<p class="muted">Add Easy-Split to your home screen. It opens like a normal app, full screen, and updates itself.</p>
       <button class="btn block" data-install-now>Install app</button>`;
   } else if (isIOS()) {
-    body = `<p class="muted">Add SplitEase to your home screen so it opens like a normal app:</p>
+    body = `<p class="muted">Add Easy-Split to your home screen so it opens like a normal app:</p>
       <ol style="padding-left:20px;line-height:1.9"><li>Open this page in <b>Safari</b></li><li>Tap the <b>Share</b> button <span style="font-size:1.2em">⬆︎</span></li><li>Choose <b>Add to Home Screen</b></li><li>Tap <b>Add</b></li></ol>`;
   } else {
-    body = `<p class="muted">Add SplitEase to your home screen so it opens like a normal app:</p>
+    body = `<p class="muted">Add Easy-Split to your home screen so it opens like a normal app:</p>
       <ol style="padding-left:20px;line-height:1.9"><li>Open your browser menu <b>⋮</b></li><li>Choose <b>Install app</b> or <b>Add to Home screen</b></li></ol>
-      <p class="small muted">Already installed? Open SplitEase from your home screen instead of the browser.</p>`;
+      <p class="small muted">Already installed? Open Easy-Split from your home screen instead of the browser.</p>`;
   }
   installModal = openModal(`
-    <div class="row"><img src="icons/icon.svg" width="56" height="56" alt=""><div class="grow"><h2 style="margin:0">Install SplitEase</h2><div class="small muted">Free · no app store needed</div></div></div>
+    <div class="row"><img src="icons/icon.svg" width="56" height="56" alt=""><div class="grow"><h2 style="margin:0">Install Easy-Split</h2><div class="small muted">Free · no app store needed</div></div></div>
     ${body}
     <button class="btn ghost block" style="margin-top:8px" data-close>Not now</button>`, {
     onClose: () => { installModal = null; sessionStorage.setItem('es-install-dismissed', '1'); },
@@ -1203,7 +1203,7 @@ window.addEventListener('es-installable', () => {
     installModal.el.remove(); installModal = null; showInstallPopup(true);
   }
 });
-window.addEventListener('appinstalled', () => { installModal?.close(); toast('SplitEase installed'); });
+window.addEventListener('appinstalled', () => { installModal?.close(); toast('Easy-Split installed'); });
 
 /* =====================================================================
    Auto update
@@ -1381,8 +1381,8 @@ const actions = {
   // ----- group admin -----
   async 'share-invite'() {
     const g = state.g, url = inviteLink(g.group.invite_code);
-    const text = `Join "${g.group.name}" on SplitEase: ${url} (code ${g.group.invite_code})`;
-    if (navigator.share) navigator.share({ title: 'SplitEase', text }).catch(() => {});
+    const text = `Join "${g.group.name}" on Easy-Split: ${url} (code ${g.group.invite_code})`;
+    if (navigator.share) navigator.share({ title: 'Easy-Split', text }).catch(() => {});
     else { await navigator.clipboard?.writeText(text); toast('Invite copied'); }
   },
   async 'copy-invite'() { await navigator.clipboard?.writeText(inviteLink(state.g.group.invite_code)); toast('Link copied'); },
@@ -1414,7 +1414,7 @@ const actions = {
       try {
         const code = await rpc('admin_issue_reset_code', { p_group: g.id, p_user: uid });
         m.close();
-        showCode({ title: `Reset code for ${mem.name}`, intro: `Send this to ${esc(mem.name)}. They open SplitEase → <b>Forgot?</b>, enter their username (<b>${esc(mem.username)}</b>), this code and a new password. It works once and expires in 24 hours.`, code });
+        showCode({ title: `Reset code for ${mem.name}`, intro: `Send this to ${esc(mem.name)}. They open Easy-Split → <b>Forgot?</b>, enter their username (<b>${esc(mem.username)}</b>), this code and a new password. It works once and expires in 24 hours.`, code });
       } catch (e) { toast(cleanError(e)); }
     };
     m.el.querySelector('[data-admin]')?.addEventListener('click', async () => {
