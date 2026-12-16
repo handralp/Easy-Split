@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>SplitEase</title>
+  <meta name="description" content="Split group expenses with friends">
+  <meta name="theme-color" content="#14172b">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="icons/favicon-16.png" type="image/png" sizes="16x16">
+  <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" sizes="180x180">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon-167.png" sizes="167x167">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon-152.png" sizes="152x152">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="SplitEase">
+  <link rel="stylesheet" href="css/app.css">
+  <script>
+    // Apply the saved theme before anything draws, so there is no flash.
+    document.documentElement.dataset.theme = localStorage.getItem('es-theme') || 'classic';
+    // Catch the browser's install offer early; the app shows its own pop-up with it.
+    window.__installPrompt = null;
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      window.__installPrompt = e;
+      window.dispatchEvent(new Event('es-installable'));
+    });
+  </script>
+  <script src="js/version.js"></script>
+  <script src="js/vendor/supabase.js" defer></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <div id="app" aria-live="polite">
+    <div class="splash"><img src="icons/icon.svg" alt="" width="96" height="96"><p>SplitEase</p></div>
+  </div>
+  <div id="modal-root"></div>
+  <div id="toast" role="status"></div>
+  <noscript>SplitEase needs JavaScript turned on.</noscript>
+</body>
+</html>

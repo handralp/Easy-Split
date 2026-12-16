@@ -1,0 +1,31 @@
+# Keeps the free Supabase project awake.
+# Supabase pauses free projects after about a week with no activity.
+# This job touches the database every 3 days, so it never counts as idle.
+#
+# Setup (one time): GitHub repo -> Settings -> Secrets and variables -> Actions -> New repository secret
+#   SUPABASE_URL       = https://YOUR-PROJECT-ID.supabase.co
+#   SUPABASE_ANON_KEY  = your anon public key (or the newer "publishable" key)
+name: Keep Supabase awake
+
+on:
+  schedule:
+    - cron: '17 3 */3 * *'   # 03:17 UTC every 3 days (08:47 IST)
+  workflow_dispatch: {}       # lets you run it by hand from the Actions tab
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the database
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          # Old-style anon keys (start with eyJ) also go in the Authorization header; new publishable keys don't.
+          auth=()
+          case "$SUPABASE_ANON_KEY" in eyJ*) auth=(-H "Authorization: Bearer $SUPABASE_ANON_KEY");; esac
+          status=$(curl -sS -o response.txt -w '%{http_code}' -X POST "$SUPABASE_URL/rest/v1/rpc/ping" \
+            -H "apikey: $SUPABASE_ANON_KEY" "${auth[@]}" \
+            -H "Content-Type: application/json" -d '{}')
+          echo "HTTP $status"; cat response.txt; echo
+          test "$status" = "200"
