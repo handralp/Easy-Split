@@ -41,7 +41,7 @@ A small app for splitting group expenses with friends. It installs on Android an
    - Password: anything strong (only you know it)
    - Tick **Auto Confirm User**, then **Create user**
 
-   In the app, sign in with username **`superadmin`** and that password. You'll see **Superadmin controls** in Settings.
+   In the app, sign in with username **`superadmin`** and that password. You'll see **Superadmin controls** in Settings. Set your **Display name** there too, so your groups see your name and not "superadmin".
    - To change the superadmin password, use Settings → Change password in the app, or run this in the SQL Editor:
      `update auth.users set encrypted_password = extensions.crypt('NEW-PASSWORD', extensions.gen_salt('bf')) where email = 'superadmin@easysplit.local';`
    - To use a different username for the superadmin (say `trip_admin`), run `update public.app_settings set owner_username = 'trip_admin';`, then create the user `trip_admin@easysplit.local` the same way.
@@ -95,9 +95,27 @@ No Node.js? Edit the version number by hand in **both** `version.json` and `js/v
 
 Then deploy again. Each phone checks `version.json` when the app opens, when it comes back to the foreground, and every 30 minutes. If the deployed version differs from its own, it clears the old cached files and reloads on its own. If someone is in the middle of typing an expense, they see an "Update now" bar instead, so nothing they're typing is lost.
 
+### Updating with GitHub Desktop (GitHub Pages)
+
+1. Unzip the new version somewhere (not inside your repository folder).
+2. **Keep your `js/config.js`**: copy it somewhere safe first, or skip that one file in the next step.
+3. Copy everything from the new `easy-split` folder into your repository folder and choose **Replace** for files that already exist. Then put your own `js/config.js` back.
+4. In GitHub Desktop you'll see the changed files. Check that `js/config.js` is **not** in the list (if it is, your URL and key were overwritten: put yours back). Type a summary such as "SplitEase 1.0.5", click **Commit to main**, then **Push origin**.
+5. GitHub Pages publishes in a minute or two. Open the app: it updates itself.
+
+### Database upgrades
+
+Some versions also change the database. Those come with a `supabase/upgrade-<version>.sql` file. Run it **once** in Supabase → **SQL Editor** (paste, **Run**), **before** you push the new app files. Upgrade files only add things; your data stays.
+
+| Version | Run in SQL Editor |
+|---|---|
+| 1.0.5 | `supabase/upgrade-1.0.5.sql` (display names) |
+
+A new install needs only `schema.sql`, which already includes every upgrade.
+
 ## 5. Using it
 
-- **Create account** → choose a username and password → **save the recovery code** it shows you.
+- **Create account** → choose a username (private, for signing in), the name others see, and a password → **save the recovery code** it shows you. Change your name any time in **Settings → Display name**.
 - **New group** → **Group** tab → **Share invite link**. Friends open the link, sign up, and join.
 - **Add expense** → what it was for → amount before GST → tick GST and/or Discount if needed → who paid and when (the date is today unless you change it) → split → category.
 - **Balances** tab → follow the "fewest payments" plan → tap **I paid**. The receiver gets a **Confirm** button, and the payment counts once they tap it.
@@ -116,7 +134,8 @@ Then deploy again. Each phone checks `version.json` when the app opens, when it 
 | `js/version.js`, `version.json` | The version tag used for auto-update |
 | `sw.js`, `manifest.webmanifest`, `icons/`, `favicon.ico` | What makes it installable. `icons/` holds the app icon in every size phones and browsers ask for (16 to 512 px, maskable for Android, 152/167/180 for iPhone and iPad). The originals are the `.svg` files. |
 | `js/vendor/supabase.js` | Supabase client library (v2.120.1, MIT) |
-| `supabase/schema.sql` | Database tables, security rules and server functions |
+| `supabase/schema.sql` | Database tables, security rules and server functions (for a new install) |
+| `supabase/upgrade-*.sql` | One-time database upgrades for an existing install |
 | `.github/workflows/keepalive.yml` | Keep-alive job |
 | `netlify.toml` | Stops Netlify from caching the version files |
 

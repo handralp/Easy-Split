@@ -45,7 +45,7 @@ const chargesFromExtras = (extras) => extras.filter((x) => x.on).map((x) => ({
 let sb = null;
 const state = {
   session: null,
-  me: null,            // { id, username, theme }
+  me: null,            // { id, username, display_name, theme }
   groups: null,        // [{ id, name, role, net }]
   g: null,             // loaded group
   channel: null,
@@ -71,6 +71,7 @@ function avatar(name, size = 38) {
   const n = String(name || '?');
   return `<span class="avatar" style="width:${size}px;height:${size}px;background:hsl(${hue(n)} 55% 48%)">${esc(n[0].toUpperCase())}</span>`;
 }
+const myName = () => state.me?.display_name || state.me?.username || 'me';
 const nameOf = (id) => (state.g?.names?.[id]) || 'former member';
 const youOr = (id) => (id === state.me?.id ? 'You' : nameOf(id));
 
@@ -308,7 +309,9 @@ function renderAuth() {
         <p class="muted">The superadmin has closed sign-ups. Ask them to open sign-ups for a moment, then try again.</p>`
       : authTab === 'signup' ? `
         <div class="field"><label for="u">Pick a username</label><input class="input" id="u" name="username" autocomplete="username" autocapitalize="none" maxlength="20" required>
-          <div class="hint" id="u-hint">3 to 20 characters: letters, numbers, dot or underscore. No email or phone needed.</div></div>
+          <div class="hint" id="u-hint">3 to 20 characters: letters, numbers, dot or underscore. Only you see it; you use it to sign in.</div></div>
+        <div class="field"><label for="dn">Your name (what others see)</label><input class="input" id="dn" name="nickname" autocomplete="nickname" maxlength="30" required placeholder="e.g. Poorna">
+          <div class="hint">Shown to your group. You can change it later in Settings.</div></div>
         <div class="field"><label for="p">Password</label><input class="input" id="p" type="password" name="password" autocomplete="new-password" minlength="6" required></div>
         <div class="field"><label for="p2">Repeat password</label><input class="input" id="p2" type="password" autocomplete="new-password" minlength="6" required></div>
         <div class="error-text" id="auth-err"></div>
@@ -360,9 +363,11 @@ function renderAuth() {
           if (!USERNAME_RE.test(username)) throw new Error('Username must be 3 to 20 characters: letters, numbers, dot or underscore');
           if (password.length < 6) throw new Error('Password must be at least 6 characters');
           if (password !== document.getElementById('p2').value) throw new Error('Passwords do not match');
+          const displayName = document.getElementById('dn').value.trim().replace(/\s+/g, ' ').slice(0, 30);
+          if (!displayName) throw new Error('Enter the name others will see');
           if (!(await rpc('username_available', { p_username: username }))) throw new Error('That username is taken');
           signingUp = true;
-          const { data, error } = await sb.auth.signUp({ email: toEmail(username), password, options: { data: { username } } });
+          const { data, error } = await sb.auth.signUp({ email: toEmail(username), password, options: { data: { username, display_name: displayName } } });
           if (error) { if (/Database error/i.test(error.message)) { await loadStatus(); if (!state.status.signups_open) throw new Error('New sign-ups are closed by the superadmin'); } throw error; }
           if (!data.session) throw new Error('Account made, but Supabase wants email confirmation. In Supabase turn off Authentication → Sign In / Providers → Email → "Confirm email" (see README), then sign in.');
           state.session = data.session;
@@ -398,7 +403,7 @@ function afterSignIn() {
 
 async function loadMe() {
   const uid = state.session.user.id;
-  const { data, error } = await sb.from('profiles').select('id, username, theme').eq('id', uid).maybeSingle();
+  const { data, error } = await sb.from('profiles').select('id, username, display_name, theme').eq('id', uid).maybeSingle();
   if (error) throw error;
   state.me = data || { id: uid, username: state.session.user.user_metadata?.username || 'me', theme: 'classic' };
   if (data?.theme && data.theme !== localStorage.getItem('es-theme')) applyTheme(data.theme);
@@ -429,8 +434,9 @@ function renderHome() {
   $app.innerHTML = `${topbar({ title: 'SplitEase', actions: `<a class="icon-btn" href="#/settings" aria-label="Settings">⚙️</a>` })}
   ${state.status.is_owner && state.status.paused ? `<div class="banner">The app is <b>paused</b> for everyone except you. <a href="#/settings">Superadmin controls</a></div>` : ''}
   <div class="page">
+    ${state.me.display_name ? '' : `<a class="card row" href="#/settings" style="text-decoration:none;color:inherit"><div class="grow"><b>Add your name</b><div class="small muted">Others see your username until you set a display name.</div></div><span class="btn small">Set</span></a>`}
     <div class="card">
-      <div class="muted small">Hi ${esc(state.me.username)}, overall</div>
+      <div class="muted small">Hi ${esc(myName())}, overall</div>
       <div style="font-size:1.4rem;font-weight:800">${groups.length ? netLine(total) : 'No groups yet'}</div>
     </div>
     <div class="section-title">Your groups</div>
@@ -467,7 +473,7 @@ async function ensureGroup(gid, force = false) {
   if (!force && state.g?.id === gid) return state.g;
   const [grp, mem, exp, shr, stl, com] = await Promise.all([
     sb.from('groups').select('id, name, invite_code, created_by, created_at').eq('id', gid).maybeSingle(),
-    sb.from('group_members').select('user_id, role, joined_at, profiles(username)').eq('group_id', gid),
+    sb.from('group_members').select('user_id, role, joined_at, profiles(username, display_name)').eq('group_id', gid),
     sb.from('expenses').select('*').eq('group_id', gid).order('expense_date', { ascending: false }).order('created_at', { ascending: false }),
     sb.from('expense_shares').select('expense_id, user_id, amount').eq('group_id', gid),
     sb.from('settlements').select('*').eq('group_id', gid).order('created_at', { ascending: false }),
@@ -476,9 +482,14 @@ async function ensureGroup(gid, force = false) {
   for (const r of [grp, mem, exp, shr, stl, com]) if (r.error) throw r.error;
   if (!grp.data) { state.g = null; throw new Error('Group not found, or you are no longer in it'); }
 
-  const members = mem.data.map((m) => ({ user_id: m.user_id, role: m.role, joined_at: m.joined_at, username: m.profiles?.username || '?' }))
-    .sort((a, b) => a.username.localeCompare(b.username));
-  const names = Object.fromEntries(members.map((m) => [m.user_id, m.username]));
+  const members = mem.data.map((m) => ({ user_id: m.user_id, role: m.role, joined_at: m.joined_at, username: m.profiles?.username || '?',
+    name: m.profiles?.display_name || m.profiles?.username || '?' }));
+  // Two people with the same display name: add their username so they can be told apart
+  const count = {};
+  members.forEach((m) => { const k = m.name.toLowerCase(); count[k] = (count[k] || 0) + 1; });
+  members.forEach((m) => { if (count[m.name.toLowerCase()] > 1) m.name += ` (@${m.username})`; });
+  members.sort((a, b) => a.name.localeCompare(b.name));
+  const names = Object.fromEntries(members.map((m) => [m.user_id, m.name]));
 
   // Names of people who have left but still appear in old expenses
   const ids = new Set();
@@ -488,8 +499,8 @@ async function ensureGroup(gid, force = false) {
   com.data.forEach((c) => ids.add(c.user_id));
   const missing = [...ids].filter((id) => !names[id]);
   if (missing.length) {
-    const { data } = await sb.from('profiles').select('id, username').in('id', missing);
-    (data || []).forEach((p) => { names[p.id] = p.username; });
+    const { data } = await sb.from('profiles').select('id, username, display_name').in('id', missing);
+    (data || []).forEach((p) => { names[p.id] = p.display_name || p.username; });
   }
 
   const sharesByExpense = {};
@@ -645,8 +656,8 @@ function balancesTab() {
 
   html += `<div class="section-title">Everyone's balance</div><div class="list">${g.members.map((m) => {
     const n = g.nets[m.user_id] || 0;
-    return `<div class="item" style="cursor:default">${avatar(m.username)}
-      <div class="grow"><div class="title">${esc(m.user_id === me ? m.username + ' (you)' : m.username)}</div>
+    return `<div class="item" style="cursor:default">${avatar(m.name)}
+      <div class="grow"><div class="title">${esc(m.user_id === me ? m.name + ' (you)' : m.name)}</div>
       <div class="small">${n > 0 ? '<span class="pos">gets back</span>' : n < 0 ? '<span class="neg">owes</span>' : '<span class="muted">settled</span>'}</div></div>
       <div class="amount ${n > 0 ? 'pos' : n < 0 ? 'neg' : 'muted'}">${formatINR(Math.abs(n))}</div></div>`;
   }).join('')}</div>`;
@@ -720,8 +731,8 @@ function membersTab() {
   <div class="section-title">Members (${g.members.length})</div>
   <div class="list">${g.members.map((m) => {
     const n = g.nets[m.user_id] || 0;
-    return `<div class="item" style="cursor:default">${avatar(m.username)}
-      <div class="grow"><div class="title">${esc(m.username)}${m.user_id === me ? ' (you)' : ''} ${m.role === 'admin' ? '<span class="badge">admin</span>' : ''}</div>
+    return `<div class="item" style="cursor:default">${avatar(m.name)}
+      <div class="grow"><div class="title">${esc(m.name)}${m.user_id === me ? ' (you)' : ''} ${m.role === 'admin' ? '<span class="badge">admin</span>' : ''}</div>
         <div class="small ${n > 0 ? 'pos' : n < 0 ? 'neg' : 'muted'}">${n ? formatINR(n, { sign: true }) : 'settled'}</div></div>
       ${admin && m.user_id !== me ? `<button class="btn small ghost" data-act="member-menu" data-id="${m.user_id}">⋯</button>` : ''}
     </div>`;
@@ -989,7 +1000,12 @@ function renderSettings() {
   const installed = isStandalone();
   $app.innerHTML = `${topbar({ title: 'Settings', back: '#/' })}
   <div class="page">
-    <div class="card row">${avatar(state.me.username, 46)}<div class="grow"><div class="title" style="font-weight:700">${esc(state.me.username)}</div><div class="small muted">Your username</div></div></div>
+    <div class="card row">${avatar(myName(), 46)}<div class="grow"><div class="title" style="font-weight:700">${esc(myName())}</div><div class="small muted">Username: <b>${esc(state.me.username)}</b> (only you see this; use it to sign in)</div></div></div>
+    <form class="card" id="dn-form">
+      <h3>Display name</h3>
+      <div class="small muted" style="margin-bottom:8px">The name people in your groups see.</div>
+      <div class="row"><input class="input grow" id="dn-input" maxlength="30" value="${esc(state.me.display_name || '')}" placeholder="e.g. Poorna" required><button class="btn" type="submit">Save</button></div>
+    </form>
     <div class="section-title">Colour theme</div>
     <div class="themes">${Object.entries(THEMES).map(([k, [label, bg, acc, txt]]) => `
       <button class="theme-swatch ${document.documentElement.dataset.theme === k ? 'on' : ''}" data-act="theme" data-v="${k}">
@@ -1042,6 +1058,20 @@ function renderSettings() {
     });
   });
 
+  document.getElementById('dn-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const btn = ev.target.querySelector('button[type=submit]');
+    const v = document.getElementById('dn-input').value.trim().replace(/\s+/g, ' ').slice(0, 30);
+    if (!v) return toast('Enter a name');
+    await busy(btn, async () => {
+      try {
+        state.me.display_name = await rpc('set_display_name', { p_name: v });
+        if (state.g) state.g = null; // reload names next time a group opens
+        toast('Name saved');
+        renderSettings();
+      } catch (e) { toast(cleanError(e)); }
+    });
+  });
   document.getElementById('pw-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const p1 = document.getElementById('pw1').value, p2 = document.getElementById('pw2').value;
@@ -1079,7 +1109,7 @@ function exportWorkbook(g) {
     [H('SplitEase expense sheet')],
     ['Group', g.group.name],
     ['Exported on', new Date().toLocaleString('en-IN')],
-    ['Exported by', state.me.username],
+    ['Exported by', myName()],
     ['Total spend', m(g.expenses.reduce((a, e) => a + Number(e.total), 0))],
     [],
     [H('Member'), H('Paid for expenses'), H('Share of expenses'), H('Payments sent'), H('Payments received'), H('Balance (+ gets back, − owes)'), H('Status')],
@@ -1303,7 +1333,7 @@ const actions = {
     const m = openModal(`<h2>Record a payment</h2>
       <form id="st" class="stack">
         <div class="seg"><button type="button" data-dir="paid" class="${dir === 'paid' ? 'on' : ''}">I paid someone</button><button type="button" data-dir="received" class="${dir === 'received' ? 'on' : ''}">Someone paid me</button></div>
-        <div><label id="st-who-l">${dir === 'paid' ? 'Paid to' : 'Received from'}</label><select class="input" id="st-who">${others.map((o) => `<option value="${o.user_id}" ${o.user_id === other ? 'selected' : ''}>${esc(o.username)}</option>`).join('')}</select></div>
+        <div><label id="st-who-l">${dir === 'paid' ? 'Paid to' : 'Received from'}</label><select class="input" id="st-who">${others.map((o) => `<option value="${o.user_id}" ${o.user_id === other ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select></div>
         <div><label>Amount</label><input class="input big" id="st-amt" inputmode="decimal" value="${pre.amount ? rupees(pre.amount) : ''}" placeholder="₹0.00"></div>
         <div><label>Note (optional)</label><input class="input" id="st-note" maxlength="100" placeholder="UPI, cash…"></div>
         <div class="small muted" id="st-hint"></div>
@@ -1373,10 +1403,10 @@ const actions = {
   },
   async 'member-menu'(el) {
     const g = state.g, uid = el.dataset.id, mem = g.members.find((x) => x.user_id === uid);
-    const m = openModal(`<h2>${esc(mem.username)}</h2>
+    const m = openModal(`<h2>${esc(mem.name)}</h2>
       <div class="stack">
         <button class="btn ghost block" data-reset>Give a password reset code</button>
-        <div class="small muted">For when ${esc(mem.username)} forgot their password and lost their recovery code. The code works once, for 24 hours.</div>
+        <div class="small muted">For when ${esc(mem.name)} forgot their password and lost their recovery code. The code works once, for 24 hours.</div>
         ${mem.role !== 'admin' ? `<button class="btn ghost block" data-admin>Make admin</button>` : ''}
         <button class="btn ghost block" data-close>Close</button>
       </div>`);
@@ -1384,7 +1414,7 @@ const actions = {
       try {
         const code = await rpc('admin_issue_reset_code', { p_group: g.id, p_user: uid });
         m.close();
-        showCode({ title: `Reset code for ${mem.username}`, intro: `Send this to ${esc(mem.username)}. They open SplitEase → <b>Forgot?</b>, enter their username, this code and a new password. It works once and expires in 24 hours.`, code });
+        showCode({ title: `Reset code for ${mem.name}`, intro: `Send this to ${esc(mem.name)}. They open SplitEase → <b>Forgot?</b>, enter their username (<b>${esc(mem.username)}</b>), this code and a new password. It works once and expires in 24 hours.`, code });
       } catch (e) { toast(cleanError(e)); }
     };
     m.el.querySelector('[data-admin]')?.addEventListener('click', async () => {
@@ -1457,8 +1487,8 @@ const actions = {
     try {
       const users = await rpc('owner_list_users');
       openModal(`<h2>All accounts (${users.length})</h2>
-        <div class="list" style="box-shadow:none">${users.map((u) => `<div class="item" style="cursor:default">${avatar(u.username, 32)}
-          <div class="grow"><div class="title">${esc(u.username)}</div><div class="small muted">joined ${fmtDate(String(u.created_at).slice(0, 10))} · ${u.groups} group${u.groups === 1 ? '' : 's'}</div></div></div>`).join('')}</div>
+        <div class="list" style="box-shadow:none">${users.map((u) => `<div class="item" style="cursor:default">${avatar(u.display_name || u.username, 32)}
+          <div class="grow"><div class="title">${esc(u.display_name || u.username)}</div><div class="small muted">@${esc(u.username)} · joined ${fmtDate(String(u.created_at).slice(0, 10))} · ${u.groups} group${u.groups === 1 ? '' : 's'}</div></div></div>`).join('')}</div>
         <button class="btn ghost block" style="margin-top:12px" data-close>Close</button>`);
     } catch (e) { toast(cleanError(e)); }
   },
