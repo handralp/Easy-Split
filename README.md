@@ -111,13 +111,14 @@ Some versions also change the database. Those come with a `supabase/upgrade-<ver
 |---|---|
 | 1.0.5 | `supabase/upgrade-1.0.5.sql` (display names) |
 | 1.7 | `supabase/upgrade-1.7.sql` (removes personal recovery codes) |
+| 1.9 | `supabase/upgrade-1.9.sql` (placeholder members). Replaces the 1.8 file, which is no longer needed |
 
 A new install needs only `schema.sql`, which already includes every upgrade.
 
 ## 5. Using it
 
 - **Create account** → choose a username (private, for signing in), the name others see, and a password. Change your name any time in **Settings → Display name**.
-- **New group** → **Group** tab → **Share invite link**. Friends open the link, sign up, and join.
+- **New group** → **Group** tab → **Share**. Friends open the link, sign up, and join. Someone hasn't joined yet? The group admin taps **Group** → **＋ Add someone**, types their name, and includes them in expenses as usual. Once they sign up, the admin taps **⋯** next to their name → **Link** with their username, and all their shares and balance move to their account.
 - **Add expense** → what it was for → amount before GST → tick GST and/or Discount if needed → who paid and when (the date is today unless you change it) → split → category.
 - **Balances** tab → follow the "fewest payments" plan → tap **I paid**. The receiver gets a **Confirm** button, and the payment counts once they tap it.
 - **Forgot password?** Ask for a reset code, then on the sign-in screen tap **Forgot?** and enter it with a new password. The superadmin signs in, opens **Settings → Superadmin controls → Reset someone's password**, and sends the code. A group admin can also do it from **Group** → **⋯** next to the person's name.

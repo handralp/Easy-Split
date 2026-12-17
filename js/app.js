@@ -532,7 +532,7 @@ async function ensureGroup(gid, force = false) {
   }
   const [grp, mem, exp, shr, stl, com] = await Promise.all([
     sb.from('groups').select('id, name, invite_code, created_by, created_at').eq('id', gid).maybeSingle(),
-    sb.from('group_members').select('user_id, role, joined_at, profiles(username, display_name)').eq('group_id', gid),
+    sb.from('group_members').select('user_id, role, joined_at, profiles(username, display_name, placeholder_group)').eq('group_id', gid),
     sb.from('expenses').select('*').eq('group_id', gid).order('expense_date', { ascending: false }).order('created_at', { ascending: false }),
     sb.from('expense_shares').select('expense_id, user_id, amount').eq('group_id', gid),
     sb.from('settlements').select('*').eq('group_id', gid).order('created_at', { ascending: false }),
@@ -577,11 +577,11 @@ function buildGroup(raw, loadedAt) {
   const { grp, mem, exp, shr, stl, com, extra = [] } = raw;
   const gid = grp.id;
   const members = mem.map((m) => ({ user_id: m.user_id, role: m.role, joined_at: m.joined_at, username: m.profiles?.username || '?',
-    name: m.profiles?.display_name || m.profiles?.username || '?' }));
+    name: m.profiles?.display_name || m.profiles?.username || '?', placeholder: !!m.profiles?.placeholder_group }));
   // Two people with the same display name: add their username so they can be told apart
   const count = {};
   members.forEach((m) => { const k = m.name.toLowerCase(); count[k] = (count[k] || 0) + 1; });
-  members.forEach((m) => { if (count[m.name.toLowerCase()] > 1) m.name += ` (@${m.username})`; });
+  members.forEach((m) => { if (count[m.name.toLowerCase()] > 1) m.name += m.placeholder ? ' (not joined)' : ` (@${m.username})`; });
   members.sort((a, b) => a.name.localeCompare(b.name));
   const names = Object.fromEntries(members.map((m) => [m.user_id, m.name]));
   extra.forEach((p) => { if (!names[p.id]) names[p.id] = p.display_name || p.username; });
@@ -596,6 +596,7 @@ function buildGroup(raw, loadedAt) {
     id: gid, group: grp, members, names, expenses: exp, shares: shr, settlements: stl,
     comments: com, sharesByExpense, commentsByExpense, nets,
     myRole: members.find((m) => m.user_id === state.me.id)?.role || null,
+    placeholders: new Set(members.filter((m) => m.placeholder).map((m) => m.user_id)),
     loadedAt,
   };
   if (!g.myRole) throw new Error('You are no longer in this group');
@@ -729,7 +730,8 @@ function balancesTab() {
         ${avatar(nameOf(p.from))}
         <div class="grow"><div><b>${esc(youOr(p.from))}</b> ${p.from === me ? 'pay' : 'pays'} <b>${esc(p.to === me ? 'you' : nameOf(p.to))}</b></div>
           <div class="amount">${formatINR(p.amount)}</div></div>
-        ${p.from === me ? `<button class="btn small" data-act="settle-new" data-from="${p.from}" data-to="${p.to}" data-amount="${p.amount}">I paid</button>`
+        ${g.placeholders.has(p.from) || g.placeholders.has(p.to) ? '<span class="small muted" style="text-align:right">not joined yet</span>'
+        : p.from === me ? `<button class="btn small" data-act="settle-new" data-from="${p.from}" data-to="${p.to}" data-amount="${p.amount}">I paid</button>`
         : p.to === me ? `<button class="btn small outline" data-act="settle-new" data-from="${p.from}" data-to="${p.to}" data-amount="${p.amount}">I got it</button>` : ''}
       </div>`).join('')}</div>`;
   }
@@ -806,11 +808,12 @@ function membersTab() {
     </div>
     <button class="btn ghost block" style="margin-top:12px" data-act="export">${ICON.export} Export expense sheet</button>
   </div>
-  <div class="section-title">Members (${g.members.length})</div>
+  <div class="row section-title" style="align-items:center"><span class="grow">Members (${g.members.length})</span>
+    ${admin ? `<button class="btn small ghost" data-act="add-placeholder">＋ Add someone</button>` : ''}</div>
   <div class="list">${g.members.map((m) => {
     const n = g.nets[m.user_id] || 0;
     return `<div class="item" style="cursor:default">${avatar(m.name)}
-      <div class="grow"><div class="title">${esc(m.name)}${m.user_id === me ? ' (you)' : ''} ${m.role === 'admin' ? '<span class="badge">admin</span>' : ''}</div>
+      <div class="grow"><div class="title">${esc(m.name)}${m.user_id === me ? ' (you)' : ''} ${m.role === 'admin' ? '<span class="badge">admin</span>' : ''}${m.placeholder ? '<span class="badge">not joined</span>' : ''}</div>
         <div class="small ${n > 0 ? 'pos' : n < 0 ? 'neg' : 'muted'}">${n ? formatINR(n, { sign: true }) : 'settled'}</div></div>
       ${admin && m.user_id !== me ? `<button class="btn small ghost" data-act="member-menu" data-id="${m.user_id}">⋯</button>` : ''}
     </div>`;
@@ -823,6 +826,41 @@ function membersTab() {
     </div>
     <div class="small muted" style="margin-top:8px">You can leave once your balance is zero and no payment of yours is waiting.${admin ? ' Deleting removes the group for everyone, after you download the expense sheet.' : ''}</div>
   </div>`;
+}
+
+function placeholderMenu(g, mem) {
+  const used = g.shares.some((x) => x.user_id === mem.user_id) || g.expenses.some((e) => e.paid_by === mem.user_id);
+  const joined = g.members.filter((x) => !x.placeholder && x.user_id !== state.me.id);
+  const m = openModal(`<h2>${esc(mem.name)} <span class="badge">not joined</span></h2>
+    <form id="lk" class="stack">
+      <label for="lk-u">Link to their account</label>
+      <div class="small muted" style="margin-top:-4px">Once ${esc(mem.name)} has signed up, pick them below (if they've joined the group) or type their username. Their shares, payments and balance move to that account.</div>
+      ${joined.length ? `<select class="input" id="lk-m"><option value="">Pick someone who joined…</option>${joined.map((x) => `<option value="${esc(x.username)}">${esc(x.name)}</option>`).join('')}</select>
+      <div class="small muted" style="text-align:center">or</div>` : ''}
+      <input class="input" id="lk-u" autocapitalize="none" autocomplete="off" maxlength="20" placeholder="Their username">
+      <div class="error-text" id="lk-err"></div>
+      <button class="btn block" type="submit">Link</button>
+    </form>
+    <div class="stack" style="margin-top:10px">
+      ${used ? '' : `<button class="btn ghost block" data-remove>Remove ${esc(mem.name)}</button>`}
+      <button class="btn ghost block" data-close>Close</button>
+    </div>`);
+  m.el.querySelector('#lk').onsubmit = async (ev) => {
+    ev.preventDefault();
+    m.el.querySelector('#lk-err').textContent = '';
+    const u = (m.el.querySelector('#lk-u').value.trim() || m.el.querySelector('#lk-m')?.value || '').toLowerCase();
+    if (!u) { m.el.querySelector('#lk-err').textContent = 'Pick someone or type a username'; return; }
+    await busy(m.el.querySelector('#lk [type=submit]'), async () => {
+      try {
+        const name = await rpc('link_placeholder', { p_group: g.id, p_placeholder: mem.user_id, p_username: u });
+        m.close(); toast(`${mem.name} is now linked to ${name}`); await ensureGroup(g.id, true); render();
+      } catch (e) { m.el.querySelector('#lk-err').textContent = cleanError(e); }
+    });
+  };
+  m.el.querySelector('[data-remove]')?.addEventListener('click', async () => {
+    try { await rpc('remove_placeholder', { p_group: g.id, p_user: mem.user_id }); m.close(); toast(`${mem.name} removed`); await ensureGroup(g.id, true); render(); }
+    catch (e) { toast(cleanError(e)); }
+  });
 }
 
 /* =====================================================================
@@ -1187,7 +1225,7 @@ function exportWorkbook(g) {
     [],
     [H('Member'), H('Paid for expenses'), H('Share of expenses'), H('Payments sent'), H('Payments received'), H('Balance (+ gets back, − owes)'), H('Status')],
     ...people.map((id) => [nameOf(id), m(paid[id] || 0), m(owed[id] || 0), m(sent[id] || 0), m(recv[id] || 0), m(nets[id] || 0),
-      g.members.some((x) => x.user_id === id) ? 'member' : 'left']),
+      g.placeholders.has(id) ? 'not joined' : g.members.some((x) => x.user_id === id) ? 'member' : 'left']),
     [],
     [H('Suggested payments to settle up')],
     [H('From'), H('To'), H('Amount')],
@@ -1450,7 +1488,7 @@ const actions = {
   async 'settle-new'(el) {
     const g = state.g, me = state.me.id;
     const pre = el.dataset;
-    const others = g.members.filter((m) => m.user_id !== me);
+    const others = g.members.filter((m) => m.user_id !== me && !m.placeholder);
     if (!others.length) return toast('Invite someone to the group first');
     let dir = pre.to === me ? 'received' : 'paid';
     const other = pre.from && pre.to ? (pre.from === me ? pre.to : pre.from) : others[0].user_id;
@@ -1511,6 +1549,25 @@ const actions = {
   },
   async 'copy-invite'() { await navigator.clipboard?.writeText(inviteLink(state.g.group.invite_code)); toast('Link copied'); },
 
+  'add-placeholder'() {
+    const g = state.g;
+    const m = openModal(`<h2>Add someone</h2>
+      <p class="muted small" style="margin-top:0">For a person who hasn't joined yet. Add them by name and include them in expenses as usual. When they join, link them to their account from here and everything moves over.</p>
+      <form id="ap" class="stack">
+        <input class="input" id="ap-name" maxlength="30" autocomplete="off" placeholder="Their name, e.g. Rohit" required>
+        <div class="error-text" id="ap-err"></div>
+        <div class="btn-row"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" type="submit">Add</button></div>
+      </form>`);
+    m.el.querySelector('#ap').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const name = m.el.querySelector('#ap-name').value.trim();
+      if (!name) return;
+      await busy(m.el.querySelector('#ap [type=submit]'), async () => {
+        try { await rpc('add_placeholder', { p_group: g.id, p_name: name }); m.close(); toast(`${name} added`); await ensureGroup(g.id, true); render(); }
+        catch (e) { m.el.querySelector('#ap-err').textContent = cleanError(e); }
+      });
+    };
+  },
   async 'rename-group'() {
     const g = state.g;
     const m = openModal(`<h2>Rename group</h2><form id="rn"><input class="input" id="rn-name" maxlength="60" value="${esc(g.group.name)}">
@@ -1523,6 +1580,7 @@ const actions = {
   },
   async 'member-menu'(el) {
     const g = state.g, uid = el.dataset.id, mem = g.members.find((x) => x.user_id === uid);
+    if (mem.placeholder) return placeholderMenu(g, mem);
     const m = openModal(`<h2>${esc(mem.name)}</h2>
       <div class="stack">
         <button class="btn ghost block" data-reset>Give a password reset code</button>
